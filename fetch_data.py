@@ -44,16 +44,17 @@ def main():
                 m = h.get("totalMatches", 0)
                 if m >= 100:
                     key = f"{h['heroName']}|{l_pos}"
-                    vs_map[key] = round(h["winRate"] * 10000)
+                    # 同时保存万分比胜率与真实场次: [winRate_10000, matches]
+                    vs_map[key] = [round(h["winRate"] * 10000), m]
                     vs_raw[key] = (h["winRate"], m)
 
         for lane in data.get("synergyLanes", []):
             l_pos = lane.get("position")
             for h in lane.get("heroes", []):
-                if h.get("totalMatches", 0) >= 100:
-                    with_map[f"{h['heroName']}|{l_pos}"] = round(h["winRate"] * 10000)
+                m = h.get("totalMatches", 0)
+                if m >= 100:
+                    with_map[f"{h['heroName']}|{l_pos}"] = [round(h["winRate"] * 10000), m]
 
-        # 关键修复：剔除“幽灵分路”（若该分路下有效对位/组合记录少于 5 条，说明该英雄根本不打此分路）
         if len(vs_map) + len(with_map) < 5:
             continue
 
@@ -66,7 +67,6 @@ def main():
             "vs_raw": vs_raw,
         })
 
-    # 双向场次 + 互补胜率精确反推 heroId -> 中文名
     votes = {}
     for r in records:
         hid_a, pos_a = r["id"], r["pos"]
