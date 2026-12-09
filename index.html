@@ -285,10 +285,9 @@ function calculate() {
         const expectedLogit = selfLogit + allyLogit;
         synergyAndCounterDelta += (toLogit(actualWr) - expectedLogit);
 
-        const diffPct = (actualWr - fromLogit(expectedLogit)) * 100;
-        const cls = diffPct >= 0 ? "badge-up" : "badge-down";
-        const sign = diffPct >= 0 ? "+" : "";
-        details.push(`配${allyName} ${(actualWr * 100).toFixed(1)}%(<span class="${cls}">${sign}${diffPct.toFixed(1)}%</span>)`);
+        const wrPct = actualWr * 100;
+        const cls = wrPct >= 50 ? "badge-up" : "badge-down";
+        details.push(`配${allyName} <span class="${cls}">${wrPct.toFixed(1)}%</span>`);
       }
     });
 
@@ -300,10 +299,9 @@ function calculate() {
         const expectedLogit = selfLogit - enemyLogit;
         synergyAndCounterDelta += (toLogit(actualWr) - expectedLogit);
 
-        const diffPct = (actualWr - fromLogit(expectedLogit)) * 100;
-        const cls = diffPct >= 0 ? "badge-up" : "badge-down";
-        const sign = diffPct >= 0 ? "+" : "";
-        details.push(`打${enemyName} ${(actualWr * 100).toFixed(1)}%(<span class="${cls}">${sign}${diffPct.toFixed(1)}%</span>)`);
+        const wrPct = actualWr * 100;
+        const cls = wrPct >= 50 ? "badge-up" : "badge-down";
+        details.push(`打${enemyName} <span class="${cls}">${wrPct.toFixed(1)}%</span>`);
       }
     });
 
@@ -312,7 +310,6 @@ function calculate() {
       ? (selfBase * 100)
       : (fromLogit(totalLogit) * 100);
 
-    // 样本覆盖度：若场上已选人但该英雄交手记录为0，则标记为无样本沉底
     const hasSamples = totalPicked === 0 || matchedCount > 0;
 
     return {
@@ -320,12 +317,10 @@ function calculate() {
       score: finalWinRate,
       base: selfBase * 100,
       hasSamples,
-      matchedCount,
       details
     };
   });
 
-  // 排序：有交手样本的优先排前面，同组内按预测胜率从高到低排
   scored.sort((a, b) => {
     if (a.hasSamples !== b.hasSamples) return a.hasSamples ? -1 : 1;
     return b.score - a.score;
