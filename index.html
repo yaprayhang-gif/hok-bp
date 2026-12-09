@@ -26,7 +26,7 @@
     padding: 5px 10px; font-size: 12px; cursor: pointer;
   }
   .board {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;
   }
   .team-box {
     background: var(--card); border: 2px solid var(--border); border-radius: 10px;
@@ -44,6 +44,14 @@
   .tag.ally { background: rgba(59,130,246,0.25); color: #bfdbfe; }
   .tag.enemy { background: rgba(239,68,68,0.25); color: #fecaca; }
 
+  .alpha-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 10px; margin-bottom: 10px; font-size: 12px; color: var(--muted);
+  }
+  .alpha-bar input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .alpha-val { color: var(--accent); font-weight: bold; min-width: 32px; text-align: right; }
+
   .section-label { font-size: 12px; color: var(--muted); margin: 8px 0 6px; }
   .lane-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 10px; }
   .lane-btn {
@@ -57,9 +65,9 @@
     background: var(--card); color: var(--text); font-size: 14px; margin-bottom: 8px; outline: none;
   }
   .hero-pool {
-    display: flex; flex-wrap: wrap; gap: 6px; max-height: 155px; overflow-y: auto;
+    display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto;
     background: var(--card); padding: 8px; border-radius: 10px; border: 1px solid var(--border);
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
   .hero-chip {
     background: #334155; color: #f1f5f9; padding: 5px 9px; border-radius: 6px;
@@ -74,6 +82,7 @@
   .res-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .res-name { font-size: 16px; font-weight: bold; }
   .res-rank { color: var(--accent); margin-right: 6px; }
+  .res-sub { font-size: 11px; color: var(--muted); margin-left: 6px; font-weight: normal; }
   .res-score { font-size: 18px; font-weight: bold; color: var(--win); }
   .res-score.low { color: #f87171; }
   .res-details { font-size: 12px; color: var(--muted); line-height: 1.5; }
@@ -92,7 +101,6 @@
   <button class="btn-clear" onclick="clearAll()">清空重置</button>
 </div>
 
-<!-- 阵营选择框（点击切换当前录入哪一边） -->
 <div class="board">
   <div class="team-box active-ally" id="boxAlly" onclick="setMode('ally')">
     <div class="team-title"><span class="ally-color">我方已选 (点此录入)</span><span id="allyCount">0/4</span></div>
@@ -104,12 +112,17 @@
   </div>
 </div>
 
-<!-- 英雄点选区 -->
+<!-- 可调协同/克制权重 α -->
+<div class="alpha-bar">
+  <span>克制/配合权重 α</span>
+  <input type="range" id="alphaSlider" min="0.1" max="1.0" step="0.05" value="0.4" oninput="onAlphaChange(this.value)">
+  <span class="alpha-val" id="alphaVal">0.40</span>
+</div>
+
 <input type="text" class="search-input" id="searchInput" placeholder="输入英雄名筛选，或直接点选下方英雄..." oninput="renderPool()">
 <div class="hero-pool" id="heroPool"></div>
 
-<!-- 我要选的分路 -->
-<div class="section-label">选择你要补位的分路（实时计算最优解）：</div>
+<div class="section-label">选择你要补位的分路（双边基准扣除 Log-Odds 模型）：</div>
 <div class="lane-tabs" id="laneTabs">
   <div class="lane-btn active" data-pos="0" onclick="selectLane(0)">对抗路</div>
   <div class="lane-btn" data-pos="3" onclick="selectLane(3)">打野</div>
@@ -123,13 +136,24 @@
 <div class="footer">数据来源：天元之弈数据站 (pvp.mcxssg.net) · 仅统计样本 ≥ 100 场</div>
 
 <script>
-const POS_NAMES = { 0: "对抗", 1: "中路", 2: "发育", 3: "打野", 4: "游走" };
 let rawData = null;
 let allHeroNames = [];
-let currentMode = "ally"; // 'ally' or 'enemy'
+let heroBaseLogit = {}; // 每个英雄全分路平均基础 Log-Odds
+let currentMode = "ally";
 let targetPos = 0;
-let allies = [];  // ['张飞', ...]
-let enemies = []; // ['吕布', ...]
+let allies = [];
+let enemies = [];
+let alpha = 0.4;
+
+// Log-Odds 与 Logistic 转换函数（防极值溢出保护）
+function toLogit(p) {
+  const clamped = Math.max(0.01, Math.min(0.99, p));
+  return Math.log(clamped / (1 - clamped));
+}
+
+function fromLogit(z) {
+  return 1 / (1 + Math.exp(-z));
+}
 
 async function init() {
   try {
@@ -145,10 +169,31 @@ async function init() {
     return;
   }
   document.getElementById("updateTime").innerText = `数据更新：${rawData.updatedAt} (离线可用)`;
+
+  // 计算每个英雄的基准 Logit，并收集名字列表
   const nameSet = new Set();
-  rawData.heroes.forEach(h => { if (!h.name.startsWith("英雄_")) nameSet.add(h.name); });
+  const baseAcc = {};
+  rawData.heroes.forEach(h => {
+    if (h.name.startsWith("英雄_")) return;
+    nameSet.add(h.name);
+    if (!baseAcc[h.name]) baseAcc[h.name] = { sum: 0, cnt: 0 };
+    baseAcc[h.name].sum += h.base / 10000;
+    baseAcc[h.name].cnt += 1;
+  });
+
+  Object.keys(baseAcc).forEach(name => {
+    const avgBase = baseAcc[name].sum / baseAcc[name].cnt;
+    heroBaseLogit[name] = toLogit(avgBase);
+  });
+
   allHeroNames = Array.from(nameSet).sort((a, b) => a.localeCompare(b, "zh-CN"));
   renderPool();
+  calculate();
+}
+
+function onAlphaChange(val) {
+  alpha = parseFloat(val);
+  document.getElementById("alphaVal").innerText = alpha.toFixed(2);
   calculate();
 }
 
@@ -208,14 +253,14 @@ function renderPool() {
   ).join("");
 }
 
-// 辅助：查找候选英雄在所有分路下对某指定英雄的平均/最优胜率 (万分比，默认5000)
-function getMatchupRate(mapObj, targetHeroName) {
+// 获取候选英雄与目标英雄的实测平均胜率（返回 0~1 小数，无记录返回 null）
+function getActualPairRate(mapObj, targetHeroName) {
   let sum = 0, cnt = 0;
   for (let p = 0; p < 5; p++) {
     const val = mapObj[`${targetHeroName}|${p}`];
-    if (val !== undefined) { sum += val; cnt++; }
+    if (val !== undefined) { sum += val / 10000; cnt++; }
   }
-  return cnt > 0 ? (sum / cnt) / 100 : 50.0; // 返回百分比，如 55.2
+  return cnt > 0 ? (sum / cnt) : null;
 }
 
 function calculate() {
@@ -223,39 +268,58 @@ function calculate() {
   const picked = new Set([...allies, ...enemies]);
   const candidates = rawData.heroes.filter(h => h.pos === targetPos && !picked.has(h.name));
 
+  // 场上已选队友与对手的基础实力净差（对所有候选英雄为同一常数，保证整体预测胜率符合两边硬实力对比）
+  let fieldBaseDelta = 0;
+  allies.forEach(a => { fieldBaseDelta += (heroBaseLogit[a] ?? 0); });
+  enemies.forEach(e => { fieldBaseDelta -= (heroBaseLogit[e] ?? 0); });
+
   const scored = candidates.map(cand => {
-    let multiplier = 1.0;
+    const selfBase = cand.base / 10000;
+    const selfLogit = toLogit(selfBase);
+    let synergyAndCounterDelta = 0;
     let details = [];
 
-    // 1. 计算与我方队友的组合倍率
+    // 1. 队友协同净增益：S(实际配合胜率) - [S(自己基础) + S(队友基础)]
     allies.forEach(allyName => {
-      const wr = getMatchupRate(cand.with, allyName);
-      multiplier *= (wr / 50.0);
-      if (wr !== 50.0) {
-        const cls = wr >= 50 ? "badge-up" : "badge-down";
-        details.push(`配${allyName} <span class="${cls}">${wr.toFixed(1)}%</span>`);
+      const actualWr = getActualPairRate(cand.with, allyName);
+      if (actualWr !== null) {
+        const allyLogit = heroBaseLogit[allyName] ?? 0;
+        const expectedLogit = selfLogit + allyLogit;
+        const netDelta = toLogit(actualWr) - expectedLogit;
+        synergyAndCounterDelta += netDelta;
+
+        const diffPct = (actualWr - fromLogit(expectedLogit)) * 100;
+        const cls = diffPct >= 0 ? "badge-up" : "badge-down";
+        const sign = diffPct >= 0 ? "+" : "";
+        details.push(`配${allyName} ${(actualWr * 100).toFixed(1)}%(<span class="${cls}">${sign}${diffPct.toFixed(1)}%</span>)`);
       }
     });
 
-    // 2. 计算对敌方对手的对位克制倍率
+    // 2. 对手克制净增益：S(实际对位胜率) - [S(自己基础) - S(对手基础)]
     enemies.forEach(enemyName => {
-      const wr = getMatchupRate(cand.vs, enemyName);
-      multiplier *= (wr / 50.0);
-      if (wr !== 50.0) {
-        const cls = wr >= 50 ? "badge-up" : "badge-down";
-        details.push(`打${enemyName} <span class="${cls}">${wr.toFixed(1)}%</span>`);
+      const actualWr = getActualPairRate(cand.vs, enemyName);
+      if (actualWr !== null) {
+        const enemyLogit = heroBaseLogit[enemyName] ?? 0;
+        const expectedLogit = selfLogit - enemyLogit;
+        const netDelta = toLogit(actualWr) - expectedLogit;
+        synergyAndCounterDelta += netDelta;
+
+        const diffPct = (actualWr - fromLogit(expectedLogit)) * 100;
+        const cls = diffPct >= 0 ? "badge-up" : "badge-down";
+        const sign = diffPct >= 0 ? "+" : "";
+        details.push(`打${enemyName} ${(actualWr * 100).toFixed(1)}%(<span class="${cls}">${sign}${diffPct.toFixed(1)}%</span>)`);
       }
     });
 
-    // 如果还没选任何队友/对手，则按该英雄当前版本基础胜率排序
+    const totalLogit = selfLogit + fieldBaseDelta + alpha * synergyAndCounterDelta;
     const finalWinRate = (allies.length === 0 && enemies.length === 0)
-      ? (cand.base / 100)
-      : (50.0 * multiplier);
+      ? (selfBase * 100)
+      : (fromLogit(totalLogit) * 100);
 
     return {
       name: cand.name,
       score: finalWinRate,
-      base: cand.base / 100,
+      base: selfBase * 100,
       details
     };
   });
@@ -266,11 +330,15 @@ function calculate() {
   document.getElementById("results").innerHTML = top10.map((item, idx) => `
     <div class="result-card">
       <div class="res-top">
-        <div><span class="res-rank">#${idx + 1}</span><span class="res-name">${item.name}</span></div>
+        <div>
+          <span class="res-rank">#${idx + 1}</span>
+          <span class="res-name">${item.name}</span>
+          <span class="res-sub">基础 ${item.base.toFixed(1)}%</span>
+        </div>
         <div class="res-score ${item.score < 50 ? 'low' : ''}">${item.score.toFixed(2)}%</div>
       </div>
       <div class="res-details">
-        ${item.details.length > 0 ? item.details.join(" · ") : `版本基础胜率 ${item.base.toFixed(2)}%（请先点选队友或对手）`}
+        ${item.details.length > 0 ? item.details.join(" · ") : `暂无 ≥100 场交手样本，按基础胜率排序`}
       </div>
     </div>
   `).join("");
