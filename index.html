@@ -84,6 +84,7 @@
   .res-name { font-size: 16px; font-weight: bold; }
   .res-rank { color: var(--accent); margin-right: 6px; }
   .res-sub { font-size: 11px; color: var(--muted); margin-left: 6px; font-weight: normal; }
+  .res-avg { font-size: 11px; color: #38bdf8; margin-left: 6px; font-weight: normal; }
   .res-score { font-size: 18px; font-weight: bold; color: var(--win); }
   .res-score.low { color: #f87171; }
   .res-details { font-size: 12px; color: var(--muted); line-height: 1.5; }
@@ -291,12 +292,14 @@ function calculate() {
     const selfLogit = toLogit(selfBase);
     let synergyAndCounterDelta = 0;
     let matchedCount = 0;
+    let rawWrSum = 0;
     let details = [];
 
     allies.forEach(allyName => {
       const stats = getActualPairStats(cand.with, allyName);
       if (stats !== null) {
         matchedCount++;
+        rawWrSum += stats.wr;
         const allyLogit = heroBaseLogit[allyName] ?? 0;
         const expectedLogit = selfLogit + allyLogit;
         const confidence = stats.matches / (stats.matches + K_PRIOR);
@@ -312,6 +315,7 @@ function calculate() {
       const stats = getActualPairStats(cand.vs, enemyName);
       if (stats !== null) {
         matchedCount++;
+        rawWrSum += stats.wr;
         const enemyLogit = heroBaseLogit[enemyName] ?? 0;
         const expectedLogit = selfLogit - enemyLogit;
         const confidence = stats.matches / (stats.matches + K_PRIOR);
@@ -329,11 +333,13 @@ function calculate() {
       : (fromLogit(totalLogit) * 100);
 
     const hasSamples = totalPicked === 0 || matchedCount > 0;
+    const avgRawWinRate = matchedCount > 0 ? ((rawWrSum / matchedCount) * 100) : null;
 
     return {
       name: cand.name,
       score: finalWinRate,
       base: selfBase * 100,
+      avgRaw: avgRawWinRate,
       hasSamples,
       details
     };
@@ -353,6 +359,7 @@ function calculate() {
           <span class="res-rank">#${idx + 1}</span>
           <span class="res-name">${item.name}</span>
           <span class="res-sub">基础 ${item.base.toFixed(1)}%</span>
+          ${item.avgRaw !== null ? `<span class="res-avg">· 均 ${item.avgRaw.toFixed(1)}%</span>` : ''}
         </div>
         <div class="res-score ${item.score < 50 ? 'low' : ''}">${item.score.toFixed(2)}%</div>
       </div>
