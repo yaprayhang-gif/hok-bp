@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>排位BP胜率助手</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --border: #334155;
+    --text: #f8fafc; --muted: #94a3b8;
+    --ally: #3b82f6; --enemy: #ef4444; --win: #22c55e; --accent: #f59e0b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 12px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding-bottom: 40px;
+  }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .header h1 { font-size: 18px; margin: 0; }
+  .meta { font-size: 11px; color: var(--muted); }
+  .btn-clear {
+    background: #334155; color: #fff; border: none; border-radius: 6px;
+    padding: 5px 10px; font-size: 12px; cursor: pointer;
+  }
+  .board {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;
+  }
+  .team-box {
+    background: var(--card); border: 2px solid var(--border); border-radius: 10px;
+    padding: 8px; min-height: 76px; cursor: pointer; transition: 0.15s;
+  }
+  .team-box.active-ally { border-color: var(--ally); background: rgba(59,130,246,0.12); }
+  .team-box.active-enemy { border-color: var(--enemy); background: rgba(239,68,68,0.12); }
+  .team-title { font-size: 12px; font-weight: bold; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .ally-color { color: #60a5fa; }
+  .enemy-color { color: #f87171; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tag {
+    font-size: 12px; padding: 3px 7px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .tag.ally { background: rgba(59,130,246,0.25); color: #bfdbfe; }
+  .tag.enemy { background: rgba(239,68,68,0.25); color: #fecaca; }
+
+  .section-label { font-size: 12px; color: var(--muted); margin: 8px 0 6px; }
+  .lane-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 10px; }
+  .lane-btn {
+    background: var(--card); border: 1px solid var(--border); color: var(--muted);
+    padding: 7px 0; border-radius: 8px; font-size: 13px; text-align: center; cursor: pointer;
+  }
+  .lane-btn.active { background: var(--accent); color: #000; font-weight: bold; border-color: var(--accent); }
+
+  .search-input {
+    width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 14px; margin-bottom: 8px; outline: none;
+  }
+  .hero-pool {
+    display: flex; flex-wrap: wrap; gap: 6px; max-height: 155px; overflow-y: auto;
+    background: var(--card); padding: 8px; border-radius: 10px; border: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  .hero-chip {
+    background: #334155; color: #f1f5f9; padding: 5px 9px; border-radius: 6px;
+    font-size: 13px; cursor: pointer; user-select: none;
+  }
+  .hero-chip.selected { opacity: 0.35; pointer-events: none; }
+
+  .result-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 8px;
+  }
+  .res-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .res-name { font-size: 16px; font-weight: bold; }
+  .res-rank { color: var(--accent); margin-right: 6px; }
+  .res-score { font-size: 18px; font-weight: bold; color: var(--win); }
+  .res-score.low { color: #f87171; }
+  .res-details { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .badge-up { color: #4ade80; }
+  .badge-down { color: #f87171; }
+  .footer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>排位BP胜率推荐器</h1>
+    <div class="meta" id="updateTime">正在加载最新胜率库...</div>
+  </div>
+  <button class="btn-clear" onclick="clearAll()">清空重置</button>
+</div>
+
+<!-- 阵营选择框（点击切换当前录入哪一边） -->
+<div class="board">
+  <div class="team-box active-ally" id="boxAlly" onclick="setMode('ally')">
+    <div class="team-title"><span class="ally-color">我方已选 (点此录入)</span><span id="allyCount">0/4</span></div>
+    <div class="tags" id="allyTags"></div>
+  </div>
+  <div class="team-box" id="boxEnemy" onclick="setMode('enemy')">
+    <div class="team-title"><span class="enemy-color">敌方已选 (点此录入)</span><span id="enemyCount">0/5</span></div>
+    <div class="tags" id="enemyTags"></div>
+  </div>
+</div>
+
+<!-- 英雄点选区 -->
+<input type="text" class="search-input" id="searchInput" placeholder="输入英雄名筛选，或直接点选下方英雄..." oninput="renderPool()">
+<div class="hero-pool" id="heroPool"></div>
+
+<!-- 我要选的分路 -->
+<div class="section-label">选择你要补位的分路（实时计算最优解）：</div>
+<div class="lane-tabs" id="laneTabs">
+  <div class="lane-btn active" data-pos="0" onclick="selectLane(0)">对抗路</div>
+  <div class="lane-btn" data-pos="3" onclick="selectLane(3)">打野</div>
+  <div class="lane-btn" data-pos="1" onclick="selectLane(1)">中路</div>
+  <div class="lane-btn" data-pos="2" onclick="selectLane(2)">发育路</div>
+  <div class="lane-btn" data-pos="4" onclick="selectLane(4)">游走</div>
+</div>
+
+<div id="results"></div>
+
+<div class="footer">数据来源：天元之弈数据站 (pvp.mcxssg.net) · 仅统计样本 ≥ 100 场</div>
+
+<script>
+const POS_NAMES = { 0: "对抗", 1: "中路", 2: "发育", 3: "打野", 4: "游走" };
+let rawData = null;
+let allHeroNames = [];
+let currentMode = "ally"; // 'ally' or 'enemy'
+let targetPos = 0;
+let allies = [];  // ['张飞', ...]
+let enemies = []; // ['吕布', ...]
+
+async function init() {
+  try {
+    const res = await fetch("./data.json?t=" + Date.now());
+    rawData = await res.json();
+    localStorage.setItem("hok_bp_cache", JSON.stringify(rawData));
+  } catch (e) {
+    const cached = localStorage.getItem("hok_bp_cache");
+    if (cached) rawData = JSON.parse(cached);
+  }
+  if (!rawData) {
+    document.getElementById("updateTime").innerText = "暂无数据，请先运行一次 GitHub Action 更新数据";
+    return;
+  }
+  document.getElementById("updateTime").innerText = `数据更新：${rawData.updatedAt} (离线可用)`;
+  const nameSet = new Set();
+  rawData.heroes.forEach(h => { if (!h.name.startsWith("英雄_")) nameSet.add(h.name); });
+  allHeroNames = Array.from(nameSet).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  renderPool();
+  calculate();
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById("boxAlly").className = "team-box" + (mode === "ally" ? " active-ally" : "");
+  document.getElementById("boxEnemy").className = "team-box" + (mode === "enemy" ? " active-enemy" : "");
+}
+
+function selectLane(pos) {
+  targetPos = pos;
+  document.querySelectorAll(".lane-btn").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.pos) === pos);
+  });
+  calculate();
+}
+
+function addHero(name) {
+  if (allies.includes(name) || enemies.includes(name)) return;
+  if (currentMode === "ally" && allies.length < 4) allies.push(name);
+  else if (currentMode === "enemy" && enemies.length < 5) enemies.push(name);
+  document.getElementById("searchInput").value = "";
+  updateBoard();
+}
+
+function removeHero(side, name) {
+  if (side === "ally") allies = allies.filter(x => x !== name);
+  else enemies = enemies.filter(x => x !== name);
+  updateBoard();
+}
+
+function clearAll() {
+  allies = [];
+  enemies = [];
+  updateBoard();
+}
+
+function updateBoard() {
+  document.getElementById("allyCount").innerText = `${allies.length}/4`;
+  document.getElementById("enemyCount").innerText = `${enemies.length}/5`;
+  document.getElementById("allyTags").innerHTML = allies.map(n =>
+    `<span class="tag ally" onclick="event.stopPropagation();removeHero('ally','${n}')">${n} ✕</span>`
+  ).join("");
+  document.getElementById("enemyTags").innerHTML = enemies.map(n =>
+    `<span class="tag enemy" onclick="event.stopPropagation();removeHero('enemy','${n}')">${n} ✕</span>`
+  ).join("");
+  renderPool();
+  calculate();
+}
+
+function renderPool() {
+  const kw = document.getElementById("searchInput").value.trim();
+  const picked = new Set([...allies, ...enemies]);
+  const list = kw ? allHeroNames.filter(n => n.includes(kw)) : allHeroNames;
+  document.getElementById("heroPool").innerHTML = list.map(n =>
+    `<span class="hero-chip ${picked.has(n) ? 'selected' : ''}" onclick="addHero('${n}')">${n}</span>`
+  ).join("");
+}
+
+// 辅助：查找候选英雄在所有分路下对某指定英雄的平均/最优胜率 (万分比，默认5000)
+function getMatchupRate(mapObj, targetHeroName) {
+  let sum = 0, cnt = 0;
+  for (let p = 0; p < 5; p++) {
+    const val = mapObj[`${targetHeroName}|${p}`];
+    if (val !== undefined) { sum += val; cnt++; }
+  }
+  return cnt > 0 ? (sum / cnt) / 100 : 50.0; // 返回百分比，如 55.2
+}
+
+function calculate() {
+  if (!rawData) return;
+  const picked = new Set([...allies, ...enemies]);
+  const candidates = rawData.heroes.filter(h => h.pos === targetPos && !picked.has(h.name));
+
+  const scored = candidates.map(cand => {
+    let multiplier = 1.0;
+    let details = [];
+
+    // 1. 计算与我方队友的组合倍率
+    allies.forEach(allyName => {
+      const wr = getMatchupRate(cand.with, allyName);
+      multiplier *= (wr / 50.0);
+      if (wr !== 50.0) {
+        const cls = wr >= 50 ? "badge-up" : "badge-down";
+        details.push(`配${allyName} <span class="${cls}">${wr.toFixed(1)}%</span>`);
+      }
+    });
+
+    // 2. 计算对敌方对手的对位克制倍率
+    enemies.forEach(enemyName => {
+      const wr = getMatchupRate(cand.vs, enemyName);
+      multiplier *= (wr / 50.0);
+      if (wr !== 50.0) {
+        const cls = wr >= 50 ? "badge-up" : "badge-down";
+        details.push(`打${enemyName} <span class="${cls}">${wr.toFixed(1)}%</span>`);
+      }
+    });
+
+    // 如果还没选任何队友/对手，则按该英雄当前版本基础胜率排序
+    const finalWinRate = (allies.length === 0 && enemies.length === 0)
+      ? (cand.base / 100)
+      : (50.0 * multiplier);
+
+    return {
+      name: cand.name,
+      score: finalWinRate,
+      base: cand.base / 100,
+      details
+    };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const top10 = scored.slice(0, 10);
+
+  document.getElementById("results").innerHTML = top10.map((item, idx) => `
+    <div class="result-card">
+      <div class="res-top">
+        <div><span class="res-rank">#${idx + 1}</span><span class="res-name">${item.name}</span></div>
+        <div class="res-score ${item.score < 50 ? 'low' : ''}">${item.score.toFixed(2)}%</div>
+      </div>
+      <div class="res-details">
+        ${item.details.length > 0 ? item.details.join(" · ") : `版本基础胜率 ${item.base.toFixed(2)}%（请先点选队友或对手）`}
+      </div>
+    </div>
+  `).join("");
+}
+
+init();
+</script>
+</body>
+</html>
