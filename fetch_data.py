@@ -24,7 +24,6 @@ def fetch_one(hid, pos):
     return None
 
 def main():
-    # 覆盖全部经典 ID (105~210) 与新英雄 ID (500~650)
     candidate_ids = list(range(105, 210)) + list(range(500, 650))
     tasks = [(hid, pos) for hid in candidate_ids for pos in range(5)]
     valid_hero_positions = []
@@ -54,6 +53,10 @@ def main():
                 if h.get("totalMatches", 0) >= 100:
                     with_map[f"{h['heroName']}|{l_pos}"] = round(h["winRate"] * 10000)
 
+        # 关键修复：剔除“幽灵分路”（若该分路下有效对位/组合记录少于 5 条，说明该英雄根本不打此分路）
+        if len(vs_map) + len(with_map) < 5:
+            continue
+
         records.append({
             "id": hid,
             "pos": pos,
@@ -63,8 +66,8 @@ def main():
             "vs_raw": vs_raw,
         })
 
-    # 核心校验：利用双向对局“场次相等 + 胜率互补(之和≈1.0)”精确锁定每个 heroId 的真实中文名
-    votes = {}  # {hid: {heroName: count}}
+    # 双向场次 + 互补胜率精确反推 heroId -> 中文名
+    votes = {}
     for r in records:
         hid_a, pos_a = r["id"], r["pos"]
         votes.setdefault(hid_a, {})
@@ -72,12 +75,10 @@ def main():
             hid_b, pos_b = other["id"], other["pos"]
             if hid_a == hid_b and pos_a == pos_b:
                 continue
-            # 遍历 A 对位 B 分路下的所有英雄名 name_b
             for k_b, (wr_a, m_a) in r["vs_raw"].items():
                 name_b, lp_b = k_b.split("|")
                 if int(lp_b) != pos_b:
                     continue
-                # 检查 B 对位 A 分路下，是否存在场次相同且胜率互补的 name_a
                 for k_a, (wr_b, m_b) in other["vs_raw"].items():
                     name_a, lp_a = k_a.split("|")
                     if int(lp_a) == pos_a and m_a == m_b and abs((wr_a + wr_b) - 1.0) <= 0.002:
