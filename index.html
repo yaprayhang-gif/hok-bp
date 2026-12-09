@@ -119,7 +119,7 @@
   <span class="alpha-val" id="alphaVal">0.40</span>
 </div>
 
-<input type="text" class="search-input" id="searchInput" placeholder="输入英雄名筛选，或直接点选下方英雄..." oninput="renderPool()">
+<input type="text" class="search-input" id="searchInput" placeholder="输入汉字、全拼(如pei)或首字母(如pqh)..." oninput="renderPool()">
 <div class="hero-pool" id="heroPool"></div>
 
 <div class="section-label">选择你要补位的分路（双边基准扣除 + K=100 场次加权）：</div>
@@ -136,9 +136,9 @@
 <div class="footer">数据来源：天元之弈数据站 (pvp.mcxssg.net) · 仅统计样本 ≥ 100 场</div>
 
 <script>
-const K_PRIOR = 100; // 场次置信度先验常数 K = 100
+const K_PRIOR = 100;
 let rawData = null;
-let allHeroNames = [];
+let heroCatalog = []; // [{ name, py, abbr }]
 let heroBaseLogit = {};
 let currentMode = "ally";
 let targetPos = 0;
@@ -170,11 +170,17 @@ async function init() {
   }
   document.getElementById("updateTime").innerText = `数据更新：${rawData.updatedAt} (离线可用)`;
 
-  const nameSet = new Set();
+  const catalogMap = new Map();
   const baseAcc = {};
   rawData.heroes.forEach(h => {
     if (h.name.startsWith("英雄_")) return;
-    nameSet.add(h.name);
+    if (!catalogMap.has(h.name)) {
+      catalogMap.set(h.name, {
+        name: h.name,
+        py: (h.py || "").toLowerCase(),
+        abbr: (h.abbr || "").toLowerCase()
+      });
+    }
     if (!baseAcc[h.name]) baseAcc[h.name] = { sum: 0, cnt: 0 };
     baseAcc[h.name].sum += h.base / 10000;
     baseAcc[h.name].cnt += 1;
@@ -185,7 +191,7 @@ async function init() {
     heroBaseLogit[name] = toLogit(avgBase);
   });
 
-  allHeroNames = Array.from(nameSet).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  heroCatalog = Array.from(catalogMap.values()).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   renderPool();
   calculate();
 }
@@ -244,22 +250,27 @@ function updateBoard() {
 }
 
 function renderPool() {
-  const kw = document.getElementById("searchInput").value.trim();
+  const kw = document.getElementById("searchInput").value.trim().toLowerCase().replace(/\s+/g, "");
   const picked = new Set([...allies, ...enemies]);
-  const list = kw ? allHeroNames.filter(n => n.includes(kw)) : allHeroNames;
-  document.getElementById("heroPool").innerHTML = list.map(n =>
-    `<span class="hero-chip ${picked.has(n) ? 'selected' : ''}" onclick="addHero('${n}')">${n}</span>`
+  const list = kw
+    ? heroCatalog.filter(item =>
+        item.name.toLowerCase().includes(kw) ||
+        item.py.includes(kw) ||
+        item.abbr.includes(kw)
+      )
+    : heroCatalog;
+
+  document.getElementById("heroPool").innerHTML = list.map(item =>
+    `<span class="hero-chip ${picked.has(item.name) ? 'selected' : ''}" onclick="addHero('${item.name}')">${item.name}</span>`
   ).join("");
 }
 
-// 按场次加权合并目标英雄各分路数据，返回 { wr: 加权平均胜率, matches: 总场次 }
 function getActualPairStats(mapObj, targetHeroName) {
   let weightedWrSum = 0;
   let totalMatches = 0;
   for (let p = 0; p < 5; p++) {
     const entry = mapObj[`${targetHeroName}|${p}`];
     if (entry !== undefined) {
-      // 兼容数组格式 [winRate_10000, matches] 与旧版纯数字格式
       const wr = Array.isArray(entry) ? (entry[0] / 10000) : (entry / 10000);
       const m = Array.isArray(entry) ? entry[1] : 500;
       weightedWrSum += wr * m;
