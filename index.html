@@ -122,7 +122,7 @@
 <input type="text" class="search-input" id="searchInput" placeholder="输入英雄名筛选，或直接点选下方英雄..." oninput="renderPool()">
 <div class="hero-pool" id="heroPool"></div>
 
-<div class="section-label">选择你要补位的分路（双边基准扣除 Log-Odds 模型）：</div>
+<div class="section-label">选择你要补位的分路（双边基准扣除 + K=100 场次加权）：</div>
 <div class="lane-tabs" id="laneTabs">
   <div class="lane-btn active" data-pos="0" onclick="selectLane(0)">对抗路</div>
   <div class="lane-btn" data-pos="3" onclick="selectLane(3)">打野</div>
@@ -136,6 +136,7 @@
 <div class="footer">数据来源：天元之弈数据站 (pvp.mcxssg.net) · 仅统计样本 ≥ 100 场</div>
 
 <script>
+const K_PRIOR = 100; // 场次置信度先验常数 K = 100
 let rawData = null;
 let allHeroNames = [];
 let heroBaseLogit = {};
@@ -251,13 +252,21 @@ function renderPool() {
   ).join("");
 }
 
-function getActualPairRate(mapObj, targetHeroName) {
-  let sum = 0, cnt = 0;
+// 按场次加权合并目标英雄各分路数据，返回 { wr: 加权平均胜率, matches: 总场次 }
+function getActualPairStats(mapObj, targetHeroName) {
+  let weightedWrSum = 0;
+  let totalMatches = 0;
   for (let p = 0; p < 5; p++) {
-    const val = mapObj[`${targetHeroName}|${p}`];
-    if (val !== undefined) { sum += val / 10000; cnt++; }
+    const entry = mapObj[`${targetHeroName}|${p}`];
+    if (entry !== undefined) {
+      // 兼容数组格式 [winRate_10000, matches] 与旧版纯数字格式
+      const wr = Array.isArray(entry) ? (entry[0] / 10000) : (entry / 10000);
+      const m = Array.isArray(entry) ? entry[1] : 500;
+      weightedWrSum += wr * m;
+      totalMatches += m;
+    }
   }
-  return cnt > 0 ? (sum / cnt) : null;
+  return totalMatches > 0 ? { wr: weightedWrSum / totalMatches, matches: totalMatches } : null;
 }
 
 function calculate() {
@@ -278,28 +287,30 @@ function calculate() {
     let details = [];
 
     allies.forEach(allyName => {
-      const actualWr = getActualPairRate(cand.with, allyName);
-      if (actualWr !== null) {
+      const stats = getActualPairStats(cand.with, allyName);
+      if (stats !== null) {
         matchedCount++;
         const allyLogit = heroBaseLogit[allyName] ?? 0;
         const expectedLogit = selfLogit + allyLogit;
-        synergyAndCounterDelta += (toLogit(actualWr) - expectedLogit);
+        const confidence = stats.matches / (stats.matches + K_PRIOR);
+        synergyAndCounterDelta += confidence * (toLogit(stats.wr) - expectedLogit);
 
-        const wrPct = actualWr * 100;
+        const wrPct = stats.wr * 100;
         const cls = wrPct >= 50 ? "badge-up" : "badge-down";
         details.push(`配${allyName} <span class="${cls}">${wrPct.toFixed(1)}%</span>`);
       }
     });
 
     enemies.forEach(enemyName => {
-      const actualWr = getActualPairRate(cand.vs, enemyName);
-      if (actualWr !== null) {
+      const stats = getActualPairStats(cand.vs, enemyName);
+      if (stats !== null) {
         matchedCount++;
         const enemyLogit = heroBaseLogit[enemyName] ?? 0;
         const expectedLogit = selfLogit - enemyLogit;
-        synergyAndCounterDelta += (toLogit(actualWr) - expectedLogit);
+        const confidence = stats.matches / (stats.matches + K_PRIOR);
+        synergyAndCounterDelta += confidence * (toLogit(stats.wr) - expectedLogit);
 
-        const wrPct = actualWr * 100;
+        const wrPct = stats.wr * 100;
         const cls = wrPct >= 50 ? "badge-up" : "badge-down";
         details.push(`打${enemyName} <span class="${cls}">${wrPct.toFixed(1)}%</span>`);
       }
